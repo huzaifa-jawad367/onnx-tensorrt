@@ -4443,16 +4443,13 @@ DEFINE_BUILTIN_OP_IMPORTER(Mean)
 
     int32_t ndim = sum_tensor.getDimensions().nbDims;
     float scale_value = 1.F / inputs.size();
-    auto scale_dtype = sum_input.isBFp16()
-        ? ::ONNX_NAMESPACE::TensorProto::BFLOAT16
-        : (sum_input.isFp16() ? ::ONNX_NAMESPACE::TensorProto::FLOAT16 : ::ONNX_NAMESPACE::TensorProto::FLOAT);
-    auto scale_shape = nvinfer1::Dims{ndim, {1, 1, 1, 1, 1, 1, 1, 1}};
-    auto scale_weights = ctx->createNamedTempWeights(scale_dtype, scale_shape);
-    static_cast<float*>(scale_weights.values)[0] = scale_value;
-    auto* constant_layer = N_CHECK(ctx->network()->addConstant(scale_weights.shape, scale_weights));
+    // The scale must be written in the same type as the summed inputs.
+    auto* constant_layer = sum_input.isBFp16()
+        ? addConstantScalar(ctx, static_cast<BFloat16>(scale_value), ::ONNX_NAMESPACE::TensorProto::BFLOAT16, ndim)
+        : (sum_input.isFp16() ? addConstantScalar(
+               ctx, static_cast<half_float::half>(scale_value), ::ONNX_NAMESPACE::TensorProto::FLOAT16, ndim)
+                              : addConstantScalar(ctx, scale_value, ::ONNX_NAMESPACE::TensorProto::FLOAT, ndim));
     ctx->registerLayer(constant_layer, node);
-    ctx->network()->setWeightsName(scale_weights, scale_weights.getName());
-    ctx->notifyWeightsName(scale_weights, scale_weights.getName());
     nvinfer1::ITensor& scale_constant = *constant_layer->getOutput(0);
     auto* outputLayer
         = ctx->network()->addElementWise(sum_tensor, scale_constant, nvinfer1::ElementWiseOperation::kPROD);
